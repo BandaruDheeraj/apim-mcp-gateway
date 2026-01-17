@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+# Azure Developer CLI (azd) configuration
+#
+# This sample deploys an enterprise MCP gateway with Azure API Management:
+# - Azure API Management (Developer tier)
+# - MCP server backends (Container Apps with internal ingress)
+# - Entra ID app registrations for OAuth2
+# - Application Insights for monitoring
+#
+# Deploy with: azd up
+
+name: apim-mcp-gateway
+metadata:
+  template: azure-sre-agent-apim-gateway@1.0.0
+
+# Infrastructure configuration
+infra:
+  provider: bicep
+  path: ./infra
+
+# Service definitions
+services:
+  # Log Analytics MCP Server - runs behind APIM
+  log-analytics-mcp:
+    project: ./src/log-analytics-mcp
+    language: python
+    host: containerapp
+    docker:
+      path: ./src/log-analytics-mcp/Dockerfile
+
+# Pipeline configuration for CI/CD
+pipeline:
+  provider: github
+
+# Hooks for custom deployment steps
+hooks:
+  # Pre-provision: warn about APIM provisioning time
+  preprovision:
+    posix:
+      shell: sh
+      run: |
+        echo "⏱️ Note: Azure API Management takes 30-45 minutes to provision."
+        echo "☕ Grab a coffee while we set things up!"
+    windows:
+      shell: pwsh
+      run: |
+        Write-Host "⏱️ Note: Azure API Management takes 30-45 minutes to provision." -ForegroundColor Yellow
+        Write-Host "☕ Grab a coffee while we set things up!" -ForegroundColor Cyan
+
+  # Post-provision: configure APIM policies and backends
+  postprovision:
+    posix:
+      shell: sh
+      run: ./scripts/post-provision.sh
+    windows:
+      shell: pwsh
+      run: ./scripts/post-provision.ps1
+
+  # Post-deploy: show gateway URL and next steps
+  postdeploy:
+    posix:
+      shell: sh
+      run: ./scripts/post-deploy.sh
+    windows:
+      shell: pwsh
+      run: ./scripts/post-deploy.ps1

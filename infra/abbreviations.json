@@ -1,0 +1,8 @@
+{
+  "rg": "rg-{environmentName}",
+  "apim": "apim-{environmentName}-{resourceToken}",
+  "cae": "cae-{environmentName}-{resourceToken}",
+  "log": "log-{environmentName}-{resourceToken}",
+  "appi": "appi-{environmentName}",
+  "id": "id-mcp-{environmentName}-{resourceToken}"
+}
