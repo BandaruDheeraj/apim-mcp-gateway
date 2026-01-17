@@ -1,48 +1,60 @@
-# Enterprise MCP Gateway with Azure API Management
+# Debug Private VNet Resources with Azure API Management
 
-Demonstrate how to expose MCP servers through Azure API Management for **enterprise-grade security**, including OAuth2 authentication, rate limiting, caching, and centralized access control.
+Demonstrate how to use Azure API Management as a **secure bridge** to debug and query resources protected by private VNets using Azure SRE Agent.
 
 ## Scenario Overview
 
-**Problem**: You're deploying multiple MCP servers for Azure SRE Agent, but simple API key authentication isn't sufficient for enterprise requirements. You need OAuth2/Entra ID authentication, rate limiting, audit trails, and the ability to instantly revoke access.
+**Problem**: Your databases, APIs, and services are locked inside a private VNet for security. But when something breaks at 2 AM, Azure SRE Agent can't reach them to help you debug—it runs in the cloud and has no network path to your private resources.
 
-**SRE Agent Value**: By placing Azure API Management in front of your MCP servers, you get enterprise-grade security controls while maintaining the flexibility of the MCP pattern.
+**Solution**: Azure API Management with VNet integration acts as a secure bridge. APIM sits inside your VNet (accessing private resources) while exposing a public endpoint (for SRE Agent to connect). Your resources stay private, but SRE Agent can still help you debug.
 
 ## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                    Azure API Management (Enterprise Gateway)                │
-│                                                                             │
-│  Policies:                                                                  │
-│  • OAuth2 with Entra ID        • Rate limiting (1000 req/hour)             │
-│  • JWT validation               • Response caching (5 min TTL)              │
-│  • IP allowlisting             • Request/response logging                  │
-│                                                                             │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐            │
-│  │  /log-analytics │  │  /kubernetes    │  │  /cosmos-db     │            │
-│  │     /mcp/       │  │     /mcp/       │  │     /mcp/       │            │
-│  └────────┬────────┘  └────────┬────────┘  └────────┬────────┘            │
-└───────────┼────────────────────┼────────────────────┼──────────────────────┘
-            │                    │                    │
-            ▼                    ▼                    ▼
-     ┌──────────────┐    ┌──────────────┐    ┌──────────────┐
-     │Log Analytics │    │  Kubernetes  │    │  Cosmos DB   │
-     │  MCP Server  │    │  MCP Server  │    │  MCP Server  │
-     │  (Internal)  │    │  (Internal)  │    │  (Internal)  │
-     └──────────────┘    └──────────────┘    └──────────────┘
+│                              Private VNet                                    │
+│  ┌───────────────────────────────────────────────────────────────────────┐  │
+│  │                                                                        │  │
+│  │   ┌──────────────┐    ┌──────────────┐    ┌──────────────┐           │  │
+│  │   │  Private DB  │    │  Internal    │    │  Private     │           │  │
+│  │   │  (SQL/Cosmos)│    │  APIs        │    │  App Service │           │  │
+│  │   │  10.0.1.x    │    │  10.0.2.x    │    │  10.0.3.x    │           │  │
+│  │   └──────┬───────┘    └──────┬───────┘    └──────┬───────┘           │  │
+│  │          │                   │                   │                    │  │
+│  │          └───────────────────┼───────────────────┘                    │  │
+│  │                              │                                        │  │
+│  │                    ┌─────────▼─────────┐                             │  │
+│  │                    │   MCP Server      │                             │  │
+│  │                    │   (Internal)      │                             │  │
+│  │                    │   10.0.4.x        │                             │  │
+│  │                    └─────────┬─────────┘                             │  │
+│  └──────────────────────────────┼────────────────────────────────────────┘  │
+│                                 │                                           │
+│  ┌──────────────────────────────▼────────────────────────────────────────┐  │
+│  │              Azure API Management (VNet Integrated)                   │  │
+│  │                                                                        │  │
+│  │  • Public endpoint for SRE Agent    • Routes to internal MCP server  │  │
+│  │  • OAuth2 authentication            • Request/response logging       │  │
+│  └──────────────────────────────┬────────────────────────────────────────┘  │
+└─────────────────────────────────┼───────────────────────────────────────────┘
+                                  │ Public Endpoint
+                                  ▼
+                        ┌──────────────────┐
+                        │   Azure SRE      │
+                        │     Agent        │
+                        │  (Cloud-hosted)  │
+                        └──────────────────┘
 ```
 
 ## Key Benefits
 
-| Capability | Without APIM | With APIM |
-|------------|-------------|-----------|
-| 🔐 **Authentication** | API key per MCP server | Centralized OAuth2/Entra ID |
-| 🚦 **Rate Limiting** | None or per-server | Unified quotas across all MCPs |
-| 📊 **Monitoring** | Per-server logs | Single Application Insights |
-| 🔄 **Caching** | None | Response caching reduces load |
-| 📝 **Audit Trail** | Scattered logs | Centralized request/response logs |
-| ⚡ **Revocation** | Update each server | Single policy change |
+| Challenge | Without APIM Bridge | With APIM Bridge |
+|-----------|--------------------|-----------------|
+| 🔒 **Private Resources** | No access from SRE Agent | Full access via secure gateway |
+| 🌐 **Network Topology** | Need VPN/ExpressRoute | Public APIM endpoint works |
+| 🔐 **Security Posture** | Expose resources publicly? | Resources stay private |
+| 📊 **Debugging at 2 AM** | "Can't reach the database" | "Let me query that for you" |
+| 🛡️ **Compliance** | Risk of exposure | Controlled, audited access |
 
 ## Prerequisites
 
@@ -255,27 +267,37 @@ az group delete --name apim-mcp-gateway-rg --yes --no-wait
 ## When to Use This Pattern
 
 ### ✅ Good Fit:
-- Multiple MCP servers to manage
-- Enterprise compliance requirements
-- Need OAuth2 instead of API keys
-- Rate limiting is required
-- Existing APIM infrastructure
+- **Resources locked in private VNet** - APIM bridges public SRE Agent to private resources
+- **No VPN/ExpressRoute to set up** - Public APIM endpoint avoids complex networking
+- **Multiple private backends** - Single entry point to many internal services
+- **Enterprise compliance** - Full audit trail, OAuth2, controlled access
+- **Existing APIM infrastructure** - Leverage existing investment
 
 ### ❌ Consider Alternatives:
-- Single MCP server (use Container Apps directly)
-- Dev/test environments (simpler is better)
-- Cost-sensitive scenarios (APIM adds ~$50-700/month)
+- Resources are publicly accessible (direct MCP access)
+- Already have VPN/ExpressRoute (deploy MCP server privately)
+- Dev/test only (simpler is better)
+- Cost-sensitive (VPN may be cheaper than APIM Premium)
 
-## Combining with Private Link
+## VNet Integration Options
 
-For maximum security, combine APIM with Private VNet pattern:
+### Option 1: APIM External Mode (Recommended)
+APIM has public IP but connects to VNet backends:
+```
+Internet → APIM (Public) → VNet → MCP Server (Internal) → Private Resources
+```
 
-1. Deploy APIM in Premium tier with VNet integration
-2. Deploy MCP servers with internal-only ingress
-3. Deploy backend services with Private Link
-4. Connect SRE Agent via ExpressRoute/VPN
+### Option 2: APIM Internal Mode
+APIM only accessible from within VNet:
+```
+VPN/ExpressRoute → VNet → APIM (Private) → MCP Server → Private Resources
+```
 
-This provides zero public internet exposure while maintaining full enterprise controls.
+### Option 3: APIM with Private Endpoints
+APIM uses Private Link to reach VNet resources:
+```
+Internet → APIM (Public) → Private Endpoint → VNet → Private Resources
+```
 
 ## Next Steps
 
