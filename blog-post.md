@@ -1,19 +1,19 @@
 ```markdown
 ---
-title: "[Example Pattern] Debug Private VNet Resources with Azure API Management + SRE Agent"
-description: "How to use Azure API Management as a secure bridge to debug and query resources protected by private VNets with Azure SRE Agent"
+title: "[Example Pattern] Secure MCP Access with Azure API Management Gateway"
+description: "How to use Azure API Management as a secure gateway for MCP servers with enterprise authentication, rate limiting, and monitoring"
 author: Azure SRE Agent Team
-date: 2025-01-17
-tags: [azure, sre-agent, api-management, mcp, vnet, private-link, networking, debugging]
+date: 2026-01-22
+tags: [azure, sre-agent, api-management, mcp, gateway, security, enterprise]
 ---
 
-# Debug Private VNet Resources with Azure API Management
+# Secure MCP Access with Azure API Management Gateway
 
 ---
 
 ## ⚡ TL;DR
 
-Your databases, APIs, and services are locked inside a private VNet—**as they should be**. But when something breaks, how do you debug them with Azure SRE Agent? By using **Azure API Management with VNet integration**, you create a secure bridge that lets SRE Agent query your private resources without exposing them to the public internet.
+You have MCP servers providing access to Azure resources (Log Analytics, Kubernetes, Cosmos DB), but you need enterprise controls. **Azure API Management** acts as a secure gateway providing OAuth2 authentication, rate limiting, caching, and unified monitoring—all without modifying your MCP servers.
 
 ---
 
@@ -36,23 +36,48 @@ Your databases, APIs, and services are locked inside a private VNet—**as they 
 
 ---
 
-## 🔒 The Private VNet Challenge
+## ✅ What We Tested and Verified (January 2026)
 
-Enterprise workloads run inside private VNets for good reason—security, compliance, and isolation. But this creates a debugging challenge:
+This sample was tested end-to-end with the following results:
 
-> **🔐 Security teams say:** *"Our databases must stay in private VNets. No public endpoints. Period."*
+| Component | Status | Details |
+|-----------|--------|----------|
+| **Container Image Build** | ✅ Verified | Built from source, pushed to ACR (`sreagentmcpacr`) |
+| **MCP Server Deployment** | ✅ Verified | Container Apps with managed identity |
+| **Managed Identity + RBAC** | ✅ Verified | Log Analytics Reader role assigned |
+| **MCP `tools/list`** | ✅ Verified | Returns 5 tools (query_logs, list_tables, etc.) |
+| **MCP `list_tables`** | ✅ Verified | Successfully queries Log Analytics workspace |
+| **APIM Gateway Routing** | ✅ Verified | StandardV2 APIM routes to MCP backend |
+| **Full E2E Flow** | ✅ Verified | Client → APIM → MCP → Log Analytics works |
 
-> **🔧 SRE teams say:** *"When the app is down at 2 AM, I need to query logs and check database connectivity—but I can't reach anything from my laptop."*
+**Test Environment:**
+- APIM Gateway: `https://dbandarutest.azure-api.net/log-analytics/mcp/`
+- MCP Server: `log-analytics-mcp.ashywave-3716dc72.eastus2.azurecontainerapps.io`
+- Used **existing APIM instance** - no 45-minute deployment wait!
 
-> **🤖 AI Agent reality:** *"Azure SRE Agent runs in the cloud and needs a way to reach your private resources to help debug issues."*
+> 💡 **Pro Tip**: Reuse an existing APIM instance to avoid long deployment times. APIM Developer tier takes 30-45 minutes to provision.
 
-This creates a real need for a **secure bridge** between SRE Agent and your private VNet.
+> 📝 **Lesson Learned**: The APIM `rate-limit` and `rate-limit-by-key` policies have a maximum `renewal-period` of 300 seconds. Values like 3600 will fail validation.
 
 ---
 
-## 🌉 The Solution: APIM as a Secure Bridge to Private VNets
+## 🎯 The Enterprise MCP Challenge
 
-Azure API Management can be **VNet-integrated**, meaning it can reach resources inside your private network while still exposing a public endpoint for SRE Agent:
+MCP servers are powerful—they give AI agents access to query logs, check Kubernetes status, and analyze databases. But in enterprise environments, you need more control:
+
+> **🔐 Security teams say:** *"We need proper authentication, not just API keys. And we need audit logs."*
+
+> **📊 Operations teams say:** *"What if someone queries too aggressively and overloads our systems?"*
+
+> **🔧 Platform teams say:** *"We have 5 different MCP servers. Managing separate URLs and credentials is a pain."*
+
+This creates a real need for a **secure gateway** that centralizes access to your MCP servers.
+
+---
+
+## 🌉 The Solution: APIM as a Secure MCP Gateway
+
+Azure API Management sits in front of your MCP servers, providing enterprise-grade controls:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -93,13 +118,15 @@ Azure API Management can be **VNet-integrated**, meaning it can reach resources 
 
 ### 💡 Key Benefits
 
-| Challenge | Without APIM Bridge | With APIM Bridge |
-|-----------|--------------------|-----------------|
-| 🔒 **Private Resources** | No access from SRE Agent | Full access via secure gateway |
-| 🌐 **Network Topology** | Need VPN/ExpressRoute | Public APIM endpoint works |
-| 🔐 **Security Posture** | Expose resources publicly? | Resources stay private |
-| 📊 **Debugging at 2 AM** | "Can't reach the database" | "Let me query that for you" |
-| 🛡️ **Compliance** | Risk of exposure | Controlled, audited access |
+| Challenge | Without APIM Gateway | With APIM Gateway |
+|-----------|---------------------|------------------|
+| 🔐 **Authentication** | API keys per MCP server | Centralized OAuth2/Entra ID |
+| ⚡ **Rate Limiting** | None - risk of overload | Per-client quotas (100 req/5 min) |
+| 📊 **Monitoring** | Logs scattered across servers | Unified Application Insights |
+| 🔄 **Multiple Backends** | Multiple URLs to manage | Single gateway endpoint |
+| 🛡️ **Security Policies** | Implemented per-server | Centralized policy management |
+| 📝 **Audit Trail** | Limited visibility | Full request/response logging |
+| 💰 **Caching** | Each server implements own | Gateway-level response caching |
 
 ---
 
@@ -165,16 +192,19 @@ Protect your MCP servers from overload:
 
 ```xml
 <inbound>
-    <!-- 1000 requests per hour per subscription -->
-    <rate-limit-by-key 
-        calls="1000" 
-        renewal-period="3600" 
-        counter-key="@(context.Subscription.Id)" />
+    <!-- ⚠️ IMPORTANT: renewal-period must be 1-300 seconds (APIM validation) -->
+    <!-- 100 requests per 5 minutes -->
+    <rate-limit calls="100" renewal-period="300" />
     
-    <!-- 10 concurrent calls max -->
-    <rate-limit calls="10" renewal-period="1" />
+    <!-- For per-subscription rate limiting -->
+    <rate-limit-by-key 
+        calls="100" 
+        renewal-period="300" 
+        counter-key="@(context.Subscription.Id)" />
 </inbound>
 ```
+
+> ⚠️ **Tested**: `renewal-period="3600"` fails APIM policy validation. Use max 300 seconds.
 
 ### 3. IP Allowlisting
 
@@ -193,12 +223,12 @@ Restrict access to known SRE Agent IP ranges:
 
 Cache frequently requested data:
 
+> ⚠️ **IMPORTANT**: `<cache-store>` requires a corresponding `<cache-lookup>` in the inbound policy. APIM will reject policies with `cache-store` but no `cache-lookup`.
+
 ```xml
 <inbound>
-    <cache-lookup vary-by-developer="false" vary-by-developer-groups="false">
-        <vary-by-header>Accept</vary-by-header>
-        <vary-by-query-parameter>timespan</vary-by-query-parameter>
-    </cache-lookup>
+    <!-- ⚠️ REQUIRED: cache-lookup MUST be present when using cache-store -->
+    <cache-lookup vary-by-developer="false" vary-by-developer-groups="false" downstream-caching-type="none" />
 </inbound>
 
 <outbound>
@@ -206,6 +236,8 @@ Cache frequently requested data:
     <cache-store duration="300" />
 </outbound>
 ```
+
+> ✅ **Tested**: Without `cache-lookup`, APIM returns: "Error in element 'cache-store' on line X, column Y: The corresponding cache lookup policy was not found."
 
 ### 5. Request/Response Logging
 
@@ -257,27 +289,50 @@ az apim create \
 
 > ⏱️ **Note**: APIM provisioning takes 30-45 minutes for Developer tier.
 
-### Step 2: Deploy MCP Server Backend
+### Step 2: Build and Push MCP Server Container Image
+
+> ⚠️ **IMPORTANT**: The container image must be built and pushed to Azure Container Registry before deployment. The image `ghcr.io/bandarudheeraj/log-analytics-mcp:latest` does not exist publicly.
+
+```powershell
+# Option A: Use Azure Container Registry Build (Recommended)
+# Build directly in ACR - no local Docker required
+az acr build `
+  --registry <your-acr-name> `
+  --image log-analytics-mcp:latest `
+  --file Dockerfile `
+  ./prototypes/log-analytics-mcp-server
+
+# Option B: Build locally and push
+docker build -t <your-acr-name>.azurecr.io/log-analytics-mcp:latest ./src/log-analytics-mcp
+docker push <your-acr-name>.azurecr.io/log-analytics-mcp:latest
+```
+
+### Step 3: Deploy MCP Server to Container Apps
 
 ```powershell
 # Create Container Apps environment
-az containerapp env create \
-  --name mcp-servers-env \
-  --resource-group apim-mcp-gateway-rg \
+az containerapp env create `
+  --name mcp-servers-env `
+  --resource-group apim-mcp-gateway-rg `
   --location eastus
 
-# Deploy Log Analytics MCP Server
-az containerapp create \
-  --name log-analytics-mcp \
-  --resource-group apim-mcp-gateway-rg \
-  --environment mcp-servers-env \
-  --image ghcr.io/bandarudheeraj/log-analytics-mcp:latest \
-  --target-port 8000 \
-  --ingress internal \  # Internal only - APIM will be the public entry point
+# Deploy Log Analytics MCP Server with ACR image
+az containerapp create `
+  --name log-analytics-mcp `
+  --resource-group apim-mcp-gateway-rg `
+  --environment mcp-servers-env `
+  --image <your-acr-name>.azurecr.io/log-analytics-mcp:latest `
+  --registry-server <your-acr-name>.azurecr.io `
+  --registry-username <acr-username> `
+  --registry-password <acr-password> `
+  --target-port 8000 `
+  --ingress external `  # Use internal + APIM Premium for production
   --env-vars "LOG_ANALYTICS_WORKSPACE_ID=your-workspace-id"
 ```
 
-### Step 3: Configure APIM API
+> ✅ **Tested**: We verified deployment with `sreagentmcpacr.azurecr.io/log-analytics-mcp:latest` using ACR admin credentials.
+
+### Step 4: Configure APIM API
 
 ```powershell
 # Import MCP API schema
@@ -297,7 +352,7 @@ az apim backend create \
   --url "https://log-analytics-mcp.internal.eastus.azurecontainerapps.io"
 ```
 
-### Step 4: Apply Security Policies
+### Step 5: Apply Security Policies
 
 Create and apply the full policy:
 
@@ -313,12 +368,11 @@ Create and apply the full policy:
             </client-application-ids>
         </validate-azure-ad-token>
         
-        <!-- Rate Limiting -->
-        <rate-limit-by-key calls="1000" renewal-period="3600" 
-            counter-key="@(context.Subscription.Id)" />
+        <!-- Rate Limiting: max 300 seconds for renewal-period -->
+        <rate-limit calls="100" renewal-period="300" />
         
-        <!-- Caching -->
-        <cache-lookup vary-by-developer="false" />
+        <!-- Caching: cache-lookup REQUIRED for cache-store to work -->
+        <cache-lookup vary-by-developer="false" vary-by-developer-groups="false" downstream-caching-type="none" />
         
         <!-- Logging -->
         <trace source="mcp-gateway" severity="information">
@@ -344,7 +398,7 @@ Create and apply the full policy:
 </policies>
 ```
 
-### Step 5: Configure Entra ID App Registration
+### Step 6: Configure Entra ID App Registration
 
 ```powershell
 # Create app registration for SRE Agent
@@ -365,7 +419,21 @@ az ad app create \
   }]'
 ```
 
-### Step 6: Configure SRE Agent
+### Step 7: Configure SRE Agent MCP Connector
+
+To integrate with Azure SRE Agent, configure an MCP connector in the SRE Agent portal:
+
+1. Navigate to your SRE Agent instance: `https://<your-agent>.azuresre.ai`
+2. Go to **Connectors** → **Add Connector**
+3. Configure the connector:
+   - **Name**: `log-analytics-apim-gateway`
+   - **Type**: MCP (HTTP Streamable)
+   - **URL**: `https://<apim-name>.azure-api.net/log-analytics/mcp/`
+   - **Authentication**: OAuth2 or API Key (based on your APIM policy)
+
+> ✅ **Tested**: MCP tools are accessible through the APIM gateway endpoint.
+
+Alternatively, configure via YAML:
 
 ```yaml
 name: EnterpriseObservabilityAgent
@@ -530,25 +598,25 @@ az apim update \
 
 ## 🎯 When to Use This Pattern
 
-### ✅ Use APIM as VNet Bridge When:
+### ✅ Use APIM as MCP Gateway When:
 
 | Scenario | Why APIM |
 |----------|----------|
-| **Resources in private VNet** | APIM bridges public SRE Agent to private resources |
-| **No VPN/ExpressRoute** | Public APIM endpoint avoids complex networking |
-| **Multiple private backends** | Single entry point to many internal services |
-| **Enterprise compliance** | Full audit trail, OAuth2, controlled access |
-| **Existing APIM infrastructure** | Leverage existing investment |
-| **Need security controls** | Rate limiting, IP filtering, request logging |
+| **Multiple MCP servers** | Single gateway endpoint for all backends |
+| **Enterprise authentication** | OAuth2/Entra ID instead of API keys |
+| **Rate limiting required** | Protect backends from overload |
+| **Audit requirements** | Full request/response logging |
+| **Existing APIM infrastructure** | Leverage existing investment (no new deployment!) |
+| **Caching needs** | Reduce backend load with response caching |
 
 ### ❌ Consider Alternatives When:
 
 | Scenario | Alternative |
 |----------|-------------|
-| Resources publicly accessible | Direct MCP server access |
-| Already have ExpressRoute/VPN | Deploy MCP server privately, SRE Agent connects via VPN |
-| Dev/test only | Skip APIM, use public ingress on MCP server |
-| Cost-sensitive | VPN to private resources is often cheaper |
+| Single MCP server, simple auth | Direct access with API key |
+| Dev/test only | Skip APIM overhead |
+| Cost-sensitive | Direct Container Apps access |
+| Private VNet requirement | See [Private VNet Observability](../private-vnet-observability/) sample |
 
 ---
 
@@ -580,6 +648,163 @@ Internet ───► APIM (Public) ───► Private Endpoint ───► V
 
 ---
 
+## � True Network Isolation (Premium APIM Required)
+
+> **⚠️ Important Architectural Decision**
+>
+> The default sample uses an **external Container App** with API key validation. This provides *logical* protection through APIM but the Container App remains publicly accessible (protected by API key).
+>
+> For **true network isolation** where APIM is the *only* network entry point, you need a more advanced architecture.
+
+### Architecture Comparison
+
+| Aspect | Standard (This Sample) | True Network Isolation |
+|--------|------------------------|------------------------|
+| **Container App Ingress** | External (public FQDN) | Internal only (private IP) |
+| **APIM SKU Required** | Developer (~$50/mo) | **Premium (~$700/mo)** |
+| **APIM Network Mode** | No VNet integration | VNet integration (External mode) |
+| **Protection Level** | API key validation | Network-level isolation |
+| **Cost** | ~$100-150/month total | ~$750-850/month total |
+
+### What's Required for True Network Isolation
+
+To make the Container App **truly internal-only** with APIM as the single entry point:
+
+1. **APIM Premium SKU** - Only Premium supports VNet integration
+2. **APIM VNet Integration (External mode)** - APIM gets a public IP but connects to VNet backends
+3. **Dedicated APIM Subnet** - A `/24` subnet (e.g., `10.0.3.0/24`) with NSG
+4. **Internal Container App** - Set `internal: true` and `external: false`
+
+### Infrastructure Changes for True Network Isolation
+
+**networking.bicep** - Add APIM subnet:
+```bicep
+// APIM requires a dedicated subnet with NSG
+resource apimSubnet 'Microsoft.Network/virtualNetworks/subnets@2023-09-01' = {
+  parent: vnet
+  name: 'apim-subnet'
+  properties: {
+    addressPrefix: '10.0.3.0/24'
+    networkSecurityGroup: { id: apimNsg.id }
+    delegations: []
+  }
+}
+
+// NSG with required APIM ports (3443, 443, 80)
+resource apimNsg 'Microsoft.Network/networkSecurityGroups@2023-09-01' = {
+  name: 'apim-nsg-${uniqueString(resourceGroup().id)}'
+  location: location
+  properties: {
+    securityRules: [
+      { name: 'Allow-APIM-Management', ... port: '3443' }
+      { name: 'Allow-HTTPS', ... port: '443' }
+      { name: 'Allow-HTTP', ... port: '80' }
+    ]
+  }
+}
+```
+
+**container-apps.bicep** - Make Container App internal:
+```bicep
+resource containerApp 'Microsoft.App/containerApps@2023-05-01' = {
+  properties: {
+    configuration: {
+      ingress: {
+        external: false  // Changed from true
+        internal: true   // Added
+        targetPort: 8000
+      }
+    }
+    environmentId: containerAppEnvironment.id
+  }
+}
+
+resource containerAppEnvironment 'Microsoft.App/managedEnvironments@2023-05-01' = {
+  properties: {
+    vnetConfiguration: {
+      internal: true  // Environment is internal
+    }
+  }
+}
+```
+
+**apim.bicep** - Add VNet integration:
+```bicep
+resource apim 'Microsoft.ApiManagement/service@2023-03-01-preview' = {
+  sku: {
+    name: 'Premium'  // Changed from Developer
+    capacity: 1
+  }
+  properties: {
+    virtualNetworkType: 'External'  // Added
+    virtualNetworkConfiguration: {
+      subnetResourceId: apimSubnetId  // Added
+    }
+  }
+}
+```
+
+### Why We Didn't Implement This in the Sample
+
+> 💬 *"Why can't you just use the APIM we already deployed?"*
+
+1. **Cost**: Premium APIM costs ~$700/month vs ~$50/month for Developer tier
+2. **Deployment Time**: APIM Premium with VNet integration takes 45-60 minutes to provision
+3. **Complexity**: Additional subnets, NSGs, and VNet configuration required
+4. **Sample Scope**: This sample demonstrates the APIM gateway pattern, not enterprise VNet architecture
+
+For most development and testing scenarios, the **external Container App with API key validation** provides sufficient protection. The key benefit is that all traffic still flows through APIM, providing:
+- Centralized authentication policies
+- Rate limiting
+- Request/response logging
+- Caching and transformation
+
+### When to Use True Network Isolation
+
+| Use Case | Recommendation |
+|----------|----------------|
+| Dev/Test | External Container App + API key ✅ |
+| Production (standard) | External Container App + OAuth2 ✅ |
+| Regulated industries (HIPAA, PCI) | True network isolation with Premium APIM |
+| Zero-trust architecture | True network isolation with Premium APIM |
+| Government/Defense | True network isolation + Private APIM (Internal mode) |
+
+### Architecture Diagram: True Network Isolation
+
+```
+┌─────────────────────────────────────────────────────────────────────────────────┐
+│                                  Virtual Network (10.0.0.0/16)                   │
+│                                                                                  │
+│  ┌────────────────────────┐  ┌─────────────────────┐  ┌─────────────────────┐   │
+│  │   APIM Subnet          │  │  Container Apps     │  │  Private Endpoints  │   │
+│  │   10.0.3.0/24          │  │  Subnet             │  │  Subnet             │   │
+│  │                        │  │  10.0.0.0/23        │  │  10.0.2.0/24        │   │
+│  │  ┌──────────────────┐  │  │                     │  │                     │   │
+│  │  │ APIM Premium     │  │  │  ┌───────────────┐  │  │  ┌───────────────┐  │   │
+│  │  │ (VNet Integrated)│──┼──┼─►│ MCP Server    │──┼──┼─►│ Private Link  │  │   │
+│  │  │                  │  │  │  │ (internal)    │  │  │  │ to Log        │  │   │
+│  │  └────────▲─────────┘  │  │  └───────────────┘  │  │  │ Analytics     │  │   │
+│  │           │            │  │                     │  │  └───────────────┘  │   │
+│  └───────────┼────────────┘  └─────────────────────┘  └─────────────────────┘   │
+│              │                                                                   │
+│              │ Public IP (only entry point)                                      │
+└──────────────┼───────────────────────────────────────────────────────────────────┘
+               │
+               ▼
+    ┌──────────────────┐
+    │   Azure SRE      │
+    │   Agent          │
+    │   (Internet)     │
+    └──────────────────┘
+
+✅ Container App has NO public IP
+✅ APIM is the ONLY network entry point
+✅ All internal traffic stays in VNet
+✅ Private Link to Log Analytics (no public access)
+```
+
+---
+
 ## 📚 Resources
 
 | Resource | Link |
@@ -589,29 +814,31 @@ Internet ───► APIM (Public) ───► Private Endpoint ───► V
 | 📊 APIM Policies | [Policy Reference](https://docs.microsoft.com/azure/api-management/api-management-policies) |
 | 🌐 MCP Specification | [Model Context Protocol](https://modelcontextprotocol.io/) |
 | 📦 Log Analytics MCP | [GitHub](https://github.com/BandaruDheeraj/log-analytics-mcp-server) |
+| 💰 APIM Pricing | [Azure Pricing Calculator](https://azure.microsoft.com/pricing/details/api-management/) |
+| 🔒 APIM VNet Integration | [VNet Documentation](https://docs.microsoft.com/azure/api-management/api-management-using-with-vnet) |
 
 ---
 
 ## 🎯 Key Takeaways
 
-**🔒 Access Private Resources Without Exposing Them**  
-APIM acts as a secure bridge—SRE Agent gets a public endpoint while your resources stay safely inside the VNet.
+**� Enterprise-Grade Security Without Code Changes**  
+APIM adds OAuth2, rate limiting, and audit logging to your MCP servers without modifying them.
 
-**🌐 No VPN Required**  
-Skip complex VPN/ExpressRoute setup. APIM's public endpoint handles the connectivity while maintaining security.
+**🔄 Single Gateway for Multiple MCP Servers**  
+One APIM endpoint can route to Log Analytics, Kubernetes, Cosmos DB, and other MCP backends.
 
-**🛡️ Security Controls Included**  
-You also get OAuth2 authentication, rate limiting, and full audit trails as a bonus.
+**📊 Unified Monitoring**  
+All requests flow through APIM with full logging to Application Insights.
 
-**📊 Debug at 2 AM**  
-When incidents happen, SRE Agent can immediately help query logs, check database connectivity, and diagnose issues in your private infrastructure.
+**⚡ Reuse Existing APIM**  
+If you already have APIM deployed, just add the MCP API—no 45-minute deployment wait!
 
 **💰 Consider the Cost**  
-APIM Premium tier (~$2,800/month) is required for full VNet integration. Evaluate whether this pattern or VPN/ExpressRoute is more cost-effective for your scenario.
+APIM Developer tier (~$50/month) is great for testing. Production tiers range from $150-700/month.
 
 ---
 
-> 📝 *This blog post demonstrates enterprise patterns for MCP gateway architecture. The specific configurations should be adapted to your organization's security requirements and existing infrastructure.*
+> 📝 *This blog post demonstrates enterprise patterns for MCP gateway architecture. The specific configurations should be adapted to your organization's security requirements.*
 
 > 💬 *Questions or feedback? Join the discussion on the [Azure SRE Agent community](https://github.com/Azure/sre-agent/discussions).*
 ```

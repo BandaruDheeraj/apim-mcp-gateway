@@ -15,7 +15,7 @@ param resourceToken string
 
 @description('APIM SKU')
 @allowed(['Developer', 'Basic', 'Standard', 'Premium'])
-param sku string
+param sku string = 'Developer'
 
 @description('Publisher name')
 param publisherName string
@@ -39,7 +39,7 @@ resource apim 'Microsoft.ApiManagement/service@2023-05-01-preview' = {
   tags: tags
   sku: {
     name: sku
-    capacity: sku == 'Developer' ? 1 : 1
+    capacity: 1
   }
   properties: {
     publisherName: publisherName
@@ -196,8 +196,8 @@ resource apiPolicy 'Microsoft.ApiManagement/service/apis/policies@2023-05-01-pre
         </validate-azure-ad-token>
         -->
         
-        <!-- Rate Limiting: 1000 requests per hour per subscription -->
-        <rate-limit calls="1000" renewal-period="3600" />
+        <!-- Rate Limiting: 100 requests per 5 minutes per subscription -->
+        <rate-limit calls="100" renewal-period="300" />
         
         <!-- Log request to Application Insights -->
         <trace source="mcp-gateway" severity="information">
@@ -206,6 +206,9 @@ resource apiPolicy 'Microsoft.ApiManagement/service/apis/policies@2023-05-01-pre
         
         <!-- Set backend service -->
         <set-backend-service backend-id="log-analytics-mcp" />
+        
+        <!-- Cache lookup for GET requests -->
+        <cache-lookup vary-by-developer="false" vary-by-developer-groups="false" downstream-caching-type="none" />
     </inbound>
     
     <backend>

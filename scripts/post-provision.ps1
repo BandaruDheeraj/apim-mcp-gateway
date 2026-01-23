@@ -109,3 +109,46 @@ if ($mcpPrincipalId -and $workspaceId) {
 
 Write-Host ""
 Write-Host "✅ Post-provision complete!" -ForegroundColor Green
+
+# Show deployment summary
+Write-Host ""
+Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+Write-Host "  📋 Deployment Summary" -ForegroundColor Green
+Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+
+$apimGatewayUrl = (az apim show --name $apimName --resource-group $ResourceGroup --query "gatewayUrl" -o tsv 2>$null)
+$mcpServerUrl = (az containerapp show --name log-analytics-mcp --resource-group $ResourceGroup --query "properties.configuration.ingress.fqdn" -o tsv 2>$null)
+$resourceToken = $EnvironmentName -replace ".*-", ""
+
+Write-Host ""
+Write-Host "APIM Gateway URL:" -ForegroundColor Yellow
+Write-Host "   $apimGatewayUrl/log-analytics/mcp/" -ForegroundColor White
+Write-Host ""
+Write-Host "MCP Server URL:" -ForegroundColor Yellow
+Write-Host "   https://$mcpServerUrl" -ForegroundColor White
+Write-Host ""
+Write-Host "API Key:" -ForegroundColor Yellow
+Write-Host "   demo-api-key-$resourceToken" -ForegroundColor White
+Write-Host ""
+Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+Write-Host "  🧪 Test Commands" -ForegroundColor Green
+Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "# Test MCP tools/list through APIM:" -ForegroundColor Cyan
+Write-Host "`$headers = @{ 'Content-Type' = 'application/json'; 'X-API-Key' = 'demo-api-key-$resourceToken' }" -ForegroundColor Gray
+Write-Host "`$body = '{`"jsonrpc`":`"2.0`",`"id`":1,`"method`":`"tools/list`"}'" -ForegroundColor Gray
+Write-Host "Invoke-RestMethod -Uri '$apimGatewayUrl/log-analytics/mcp/' -Method POST -Headers `$headers -Body `$body" -ForegroundColor Gray
+Write-Host ""
+Write-Host "# Test list_tables through APIM:" -ForegroundColor Cyan
+Write-Host "`$body = '{`"jsonrpc`":`"2.0`",`"id`":1,`"method`":`"tools/call`",`"params`":{`"name`":`"list_tables`"}}'" -ForegroundColor Gray
+Write-Host "Invoke-RestMethod -Uri '$apimGatewayUrl/log-analytics/mcp/' -Method POST -Headers `$headers -Body `$body" -ForegroundColor Gray
+Write-Host ""
+Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+Write-Host "  📚 Next Steps" -ForegroundColor Green
+Write-Host "═══════════════════════════════════════════════════════════════" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "1. Test the MCP endpoint through APIM with the commands above" -ForegroundColor White
+Write-Host "2. Configure OAuth2 in APIM policies (optional)" -ForegroundColor White
+Write-Host "3. Add the MCP connector to your SRE Agent" -ForegroundColor White
+Write-Host "4. Run 'azd down' when done to clean up resources" -ForegroundColor White
+Write-Host ""
